@@ -1,0 +1,94 @@
+import 'dart:io' show Platform;
+import 'package:flutter/foundation.dart' show kIsWeb;
+import '../../../core/network/api_client.dart';
+import '../../../core/storage/secure_token_storage.dart';
+
+class AuthSession {
+  AuthSession({required this.userId, required this.email, required this.subscriptionTier});
+  final String userId;
+  final String email;
+  final String subscriptionTier;
+}
+
+/// Backend's signup/login schema only accepts "android"|"ios" (matches the
+/// real product's target platforms - see backend/src/modules/auth/auth.schemas.ts).
+/// When developing/testing on Chrome or Windows desktop (no Android/iOS
+/// device available on this machine yet), there's no truthful value to send,
+/// so this defaults to "android" as an explicit, commented placeholder - it
+/// only affects the stored Device.platform metadata, nothing behavioral.
+String _devicePlatform() {
+  if (!kIsWeb && Platform.isIOS) return 'ios';
+  if (!kIsWeb && Platform.isAndroid) return 'android';
+  return 'android'; // dev-only placeholder for web/desktop testing
+}
+
+class AuthRepository {
+  AuthRepository(this._apiClient, this._tokenStorage);
+
+  final ApiClient _apiClient;
+  final SecureTokenStorage _tokenStorage;
+
+  Future<AuthSession> signup({required String email, required String password}) async {
+    final response = await runApiCall(
+      () => _apiClient.dio.post(
+        '/v1/auth/signup',
+        data: {'email': email, 'password': password, 'platform': _devicePlatform()},
+      ),
+    );
+    return _persistAndReturnSession(response.data as Map<String, dynamic>);
+  }
+
+  Future<AuthSession> login({required String email, required String password}) async {
+    final response = await runApiCall(
+      () => _apiClient.dio.post(
+        '/v1/auth/login',
+        data: {'email': email, 'password': password, 'platform': _devicePlatform()},
+      ),
+    );
+    return _persistAndReturnSession(response.data as Map<String, dynamic>);
+  }
+
+  Future<void> logout() async {
+    final deviceId = await _tokenStorage.deviceId;
+    if (deviceId != null) {
+      try {
+        await runApiCall(
+          () => _apiClient.dio.post('/v1/auth/logout', data: {'deviceId': deviceId}),
+        );
+      } catch (_) {
+        // Best-effort - the device session gets cleaned up server-side by
+        // refresh-token expiry even if this call fails (offline, etc.); the
+        // important part is clearing the local session below regardless.
+      }
+    }
+    await _tokenStorage.clear();
+  }
+
+  Future<AuthSession> _persistAndReturnSession(Map<String, dynamic> data) async {
+    final user = data['user'] as Map<String, dynamic>;
+    await _tokenStorage.saveSession(
+      accessToken: data['accessToken'] as String,
+      refreshToken: data['refreshToken'] as String,
+      deviceId: data['deviceId'] as String,
+      userId: user['id'] as String,
+      email: user['email'] as String,
+    );
+    return AuthSession(
+      userId: user['id'] as String,
+      email: user['email'] as String,
+      subscriptionTier: user['subscriptionTier'] as String,
+    );
+  }
+
+  Future<AuthSession?> restoreSession() async {
+    if (!await _tokenStorage.hasSession()) return null;
+    final userId = await _tokenStorage.userId;
+    final email = await _tokenStorage.email;
+    if (userId == null || email == null) return null;
+    // Sprint-1 scope: trust the locally stored session and let the API
+    // client's 401-refresh interceptor discover/handle an actually-expired
+    // or revoked session on the first real request, rather than spending an
+    // extra round trip validating on every cold start.
+    return AuthSession(userId: userId, email: email, subscriptionTier: 'free');
+  }
+}
