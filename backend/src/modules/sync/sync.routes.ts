@@ -55,6 +55,7 @@ export async function syncRoutes(app: FastifyInstance) {
       transactions: parseCursorParam(query.sinceTransactions),
       budgets: parseCursorParam(query.sinceBudgets),
       documents: parseCursorParam(query.sinceDocuments),
+      reminders: parseCursorParam(query.sinceReminders),
     };
     const limit = Math.min(
       Math.max(Number(query.limit) || DEFAULT_LIMIT, 1),
@@ -70,6 +71,7 @@ export async function syncRoutes(app: FastifyInstance) {
         transactions: cursor.transactions.toString(),
         budgets: cursor.budgets.toString(),
         documents: cursor.documents.toString(),
+        reminders: cursor.reminders.toString(),
       },
       entities: Object.keys(entityRegistry),
     });

@@ -30,6 +30,7 @@ model User {
   budgets            Budget[]
   documents          Document[]
   documentAccessLogs DocumentAccessLog[]
+  reminders          Reminder[]
 
   @@map("users")
 }
@@ -52,6 +53,7 @@ model Device {
   refreshTokenExpiresAt DateTime  @map("refresh_token_expires_at")
   vaultPublicKey        Bytes?    @map("vault_public_key") // SPKI DER
   vaultPublicKeyAlgorithm String? @map("vault_public_key_algorithm") // "ed25519"
+  pushToken             String?   @map("push_token") // FCM/APNs token, docs/12-api-specifications.md §6
   createdAt             DateTime  @default(now()) @map("created_at")
   lastSeenAt            DateTime  @default(now()) @map("last_seen_at")
   revokedAt              DateTime? @map("revoked_at")
@@ -104,6 +106,7 @@ model Document {
   syncVersion              BigInt    @default(autoincrement()) @map("sync_version")
 
   accessLogs DocumentAccessLog[]
+  reminders  Reminder[]
 
   @@index([userId, syncVersion])
   @@index([userId, documentType])
@@ -186,6 +189,8 @@ model Transaction {
   deletedAt              DateTime? @map("deleted_at")
   syncVersion             BigInt   @default(autoincrement()) @map("sync_version")
 
+  matchedByReminders Reminder[]
+
   @@index([userId, syncVersion])
   @@index([userId, occurredAt])
   @@map("transactions")
@@ -207,4 +212,38 @@ model Budget {
 
   @@index([userId, syncVersion])
   @@map("budgets")
+}
+
+// Module 3 - Bill & Payment Reminder. `status` only distinguishes
+// unpaid/paid - the *paid* determination requires comparing a reminder
+// against decrypted transaction data (payee/amount), which this server can
+// never do (see src/modules/sync/entities/reminders.ts doc comment). The
+// finer-grained upcoming/due-today/overdue classification shown on the
+// Dashboard is computed at read time from `nextDueDate`
+// (src/modules/bills/bills.routes.ts) rather than stored, so it's always
+// correct relative to "now" without needing a background job to keep a
+// stored status field in sync.
+model Reminder {
+  id                       String    @id @default(uuid())
+  userId                   String    @map("user_id")
+  user                     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type                     String // credit_card | loan_emi | electricity | ... (see reminders.ts for full list)
+  titleEncrypted           Bytes     @map("title_encrypted")
+  amountEstimateEncrypted  Bytes?    @map("amount_estimate_encrypted")
+  dueRule                  Json      @map("due_rule") // {freq, nextDueDate, intervalDays?, dayOfMonth?} - not sensitive
+  nextDueDate              DateTime  @map("next_due_date") @db.Date // denormalized from dueRule.nextDueDate for indexed due-soon queries
+  leadTimeDays             Int[]     @map("lead_time_days")
+  linkedDocumentId         String?   @map("linked_document_id")
+  linkedDocument           Document? @relation(fields: [linkedDocumentId], references: [id])
+  status                   String    @default("unpaid") @map("status") // unpaid | paid
+  lastMatchedTransactionId String?   @map("last_matched_transaction_id")
+  lastMatchedTransaction   Transaction? @relation(fields: [lastMatchedTransactionId], references: [id])
+  createdAt                DateTime  @default(now()) @map("created_at")
+  updatedAt                DateTime  @updatedAt @map("updated_at")
+  deletedAt                DateTime? @map("deleted_at")
+  syncVersion               BigInt   @default(autoincrement()) @map("sync_version")
+
+  @@index([userId, syncVersion])
+  @@index([userId, nextDueDate])
+  @@map("reminders")
 }

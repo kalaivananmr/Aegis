@@ -6,6 +6,8 @@ import { authRoutes } from "./modules/auth/auth.routes";
 import { syncRoutes } from "./modules/sync/sync.routes";
 import { stepUpRoutes } from "./modules/vault/stepup.routes";
 import { vaultRoutes } from "./modules/vault/vault.routes";
+import { billsRoutes } from "./modules/bills/bills.routes";
+import { notificationsRoutes } from "./modules/notifications/notifications.routes";
 import { env } from "./config/env";
 
 export function buildApp() {
@@ -54,6 +56,8 @@ export function buildApp() {
   app.register(syncRoutes);
   app.register(stepUpRoutes);
   app.register(vaultRoutes);
+  app.register(billsRoutes);
+  app.register(notificationsRoutes);
 
   return app;
 }
