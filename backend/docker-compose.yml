@@ -1,0 +1,15 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: aegis
+      POSTGRES_PASSWORD: aegis_dev_password
+      POSTGRES_DB: aegis
+    ports:
+      - "5433:5432" # host 5433, not 5432 - avoids colliding with any existing local Postgres install
+    volumes:
+      - aegis_pg_data:/var/lib/postgresql/data
+
+volumes:
+  aegis_pg_data:

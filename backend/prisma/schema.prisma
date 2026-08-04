@@ -1,0 +1,132 @@
+// Aegis backend - Module 1 (PFM) data model.
+// Mirrors docs/10-database-schema.md. Only PFM-relevant tables are included
+// here; Vault/Bills/other-phase tables are added when those modules are built.
+//
+// Encryption note: *Encrypted fields hold client-side AES-256-GCM ciphertext
+// (see docs/14-security-architecture.md). This service never decrypts them -
+// it only stores and returns opaque bytes.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id               String   @id @default(uuid())
+  email            String   @unique
+  passwordHash     String   @map("password_hash")
+  subscriptionTier String   @default("free") @map("subscription_tier")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  devices      Device[]
+  accounts     Account[]
+  categories   Category[]
+  transactions Transaction[]
+  budgets      Budget[]
+
+  @@map("users")
+}
+
+// Minimal device record for refresh-token rotation/revocation (FR-AUTH-04/06).
+// Full E2E key-wrapping fields (public_key, multi-device handoff) belong to
+// the Vault module's security work - not needed to store PFM data.
+model Device {
+  id               String    @id @default(uuid())
+  userId           String    @map("user_id")
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  platform         String // android | ios
+  refreshTokenHash String    @map("refresh_token_hash")
+  refreshTokenExpiresAt DateTime @map("refresh_token_expires_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  lastSeenAt       DateTime  @default(now()) @map("last_seen_at")
+  revokedAt        DateTime? @map("revoked_at")
+
+  @@map("devices")
+}
+
+model Account {
+  id                        String    @id @default(uuid())
+  userId                    String    @map("user_id")
+  user                      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  nameEncrypted             Bytes     @map("name_encrypted")
+  type                      String // bank | cash | card | credit_card
+  smsSenderPatternEncrypted Bytes?    @map("sms_sender_pattern_encrypted")
+  currency                  String
+  startingBalanceEncrypted  Bytes     @map("starting_balance_encrypted")
+  createdAt                 DateTime  @default(now()) @map("created_at")
+  updatedAt                 DateTime  @updatedAt @map("updated_at")
+  deletedAt                 DateTime? @map("deleted_at")
+  syncVersion                BigInt   @default(autoincrement()) @map("sync_version")
+
+  transactions Transaction[]
+
+  @@index([userId, syncVersion])
+  @@map("accounts")
+}
+
+model Category {
+  id               String    @id @default(uuid())
+  userId           String?   @map("user_id") // null = shared system default category
+  user             User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name             String
+  icon             String?
+  parentCategoryId String?   @map("parent_category_id")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+  deletedAt        DateTime? @map("deleted_at")
+  syncVersion       BigInt   @default(autoincrement()) @map("sync_version")
+
+  transactions Transaction[]
+  budgets      Budget[]
+
+  @@index([userId, syncVersion])
+  @@map("categories")
+}
+
+model Transaction {
+  id                    String    @id @default(uuid())
+  userId                String    @map("user_id")
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountId             String    @map("account_id")
+  account               Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  categoryId            String?   @map("category_id")
+  category              Category? @relation(fields: [categoryId], references: [id])
+  direction             String // credit | debit
+  amountEncrypted       Bytes     @map("amount_encrypted")
+  counterpartyEncrypted Bytes     @map("counterparty_encrypted")
+  noteEncrypted         Bytes?    @map("note_encrypted")
+  source                String // sms | manual | import
+  occurredAt            DateTime  @map("occurred_at")
+  isRecurringCandidate  Boolean   @default(false) @map("is_recurring_candidate")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+  deletedAt              DateTime? @map("deleted_at")
+  syncVersion             BigInt   @default(autoincrement()) @map("sync_version")
+
+  @@index([userId, syncVersion])
+  @@index([userId, occurredAt])
+  @@map("transactions")
+}
+
+model Budget {
+  id              String    @id @default(uuid())
+  userId          String    @map("user_id")
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  categoryId      String    @map("category_id")
+  category        Category  @relation(fields: [categoryId], references: [id])
+  period          String    @default("monthly")
+  amountEncrypted Bytes     @map("amount_encrypted")
+  alertThresholds Int[]     @map("alert_thresholds")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  deletedAt        DateTime? @map("deleted_at")
+  syncVersion       BigInt   @default(autoincrement()) @map("sync_version")
+
+  @@index([userId, syncVersion])
+  @@map("budgets")
+}
