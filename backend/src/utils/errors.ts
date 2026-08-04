@@ -33,4 +33,25 @@ export const Errors = {
   unknownEntity: (entity: string) =>
     new ApiError(400, "UNKNOWN_ENTITY", `Unknown sync entity: ${entity}`),
   validation: (message: string) => new ApiError(400, "VALIDATION_ERROR", message),
+
+  stepUpRequired: () =>
+    new ApiError(
+      401,
+      "STEP_UP_REQUIRED",
+      "A fresh biometric/PIN check is required for this action."
+    ),
+  deviceKeyNotRegistered: () =>
+    new ApiError(
+      400,
+      "DEVICE_KEY_NOT_REGISTERED",
+      "This device has not registered a Vault step-up key yet."
+    ),
+  challengeInvalid: () =>
+    new ApiError(401, "CHALLENGE_INVALID", "Step-up challenge is invalid, expired, or already used."),
+  signatureInvalid: () =>
+    new ApiError(401, "SIGNATURE_INVALID", "Step-up challenge signature verification failed."),
+  fileTooLarge: (maxBytes: number) =>
+    new ApiError(413, "FILE_TOO_LARGE", `File exceeds the ${maxBytes}-byte limit.`),
+  documentHasNoFile: () =>
+    new ApiError(404, "DOCUMENT_HAS_NO_FILE", "This document has no uploaded file yet."),
 };

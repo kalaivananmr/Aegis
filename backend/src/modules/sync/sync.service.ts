@@ -85,6 +85,7 @@ export interface PullCursor {
   categories: bigint;
   transactions: bigint;
   budgets: bigint;
+  documents: bigint;
 }
 
 export interface PullResultChange {

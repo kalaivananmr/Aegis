@@ -23,30 +23,108 @@ model User {
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @updatedAt @map("updated_at")
 
-  devices      Device[]
-  accounts     Account[]
-  categories   Category[]
-  transactions Transaction[]
-  budgets      Budget[]
+  devices            Device[]
+  accounts           Account[]
+  categories         Category[]
+  transactions       Transaction[]
+  budgets            Budget[]
+  documents          Document[]
+  documentAccessLogs DocumentAccessLog[]
 
   @@map("users")
 }
 
-// Minimal device record for refresh-token rotation/revocation (FR-AUTH-04/06).
-// Full E2E key-wrapping fields (public_key, multi-device handoff) belong to
-// the Vault module's security work - not needed to store PFM data.
+// Device record for refresh-token rotation/revocation (FR-AUTH-04/06) *and*
+// Vault step-up authentication (FR-VAULT-07). publicKey is the device's
+// Vault step-up signing key (Ed25519, SPKI DER) - the private key never
+// leaves the OS Secure Enclave/Keystore on the client and is only usable
+// after a local biometric/PIN check, per docs/14-security-architecture.md
+// §3. This is *not* the E2E data-encryption key-wrapping public key
+// (multi-device handoff for the Master Key) - that's a separate, still
+// unbuilt piece of Vault's crypto (see docs/14-security-architecture.md §2.1
+// "each new device generates its own keypair").
 model Device {
-  id               String    @id @default(uuid())
-  userId           String    @map("user_id")
-  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  platform         String // android | ios
-  refreshTokenHash String    @map("refresh_token_hash")
-  refreshTokenExpiresAt DateTime @map("refresh_token_expires_at")
-  createdAt        DateTime  @default(now()) @map("created_at")
-  lastSeenAt       DateTime  @default(now()) @map("last_seen_at")
-  revokedAt        DateTime? @map("revoked_at")
+  id                    String    @id @default(uuid())
+  userId                String    @map("user_id")
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  platform              String // android | ios
+  refreshTokenHash      String    @map("refresh_token_hash")
+  refreshTokenExpiresAt DateTime  @map("refresh_token_expires_at")
+  vaultPublicKey        Bytes?    @map("vault_public_key") // SPKI DER
+  vaultPublicKeyAlgorithm String? @map("vault_public_key_algorithm") // "ed25519"
+  createdAt             DateTime  @default(now()) @map("created_at")
+  lastSeenAt            DateTime  @default(now()) @map("last_seen_at")
+  revokedAt              DateTime? @map("revoked_at")
+
+  stepUpChallenges StepUpChallenge[]
 
   @@map("devices")
+}
+
+// Short-lived, single-use challenge for the Vault step-up flow
+// (docs/12-api-specifications.md §5 POST /auth/step-up). A valid access
+// token alone is deliberately NOT sufficient to obtain a step-up token -
+// the client must prove, via signature, that this specific device (whose
+// key was authorized once, at registration, after a real biometric check)
+// is present and live right now.
+model StepUpChallenge {
+  id         String    @id @default(uuid())
+  deviceId   String    @map("device_id")
+  device     Device    @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  nonce      Bytes
+  expiresAt  DateTime  @map("expires_at")
+  consumedAt DateTime? @map("consumed_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  @@map("step_up_challenges")
+}
+
+// Vault document metadata - synced like the PFM entities (see
+// src/modules/sync/entities/documents.ts). The encrypted file blob itself
+// is NOT part of the sync payload; it's stored separately (see
+// src/storage/) and fetched via step-up-gated endpoints
+// (src/modules/vault/vault.routes.ts), since files are typically too large
+// for the sync push/pull batch model and have their own access-control
+// requirement (FR-VAULT-07) that plain metadata sync doesn't.
+model Document {
+  id                       String    @id @default(uuid())
+  userId                   String    @map("user_id")
+  user                     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  documentType             String    @map("document_type")
+  extractedFieldsEncrypted Bytes     @map("extracted_fields_encrypted")
+  tagsEncrypted            Bytes?    @map("tags_encrypted")
+  searchTokens             String[]  @map("search_tokens") // blind-index HMAC tokens, see docs/14-security-architecture.md §2.3
+  expiryDate               DateTime? @map("expiry_date") @db.Date // deliberately plaintext - see docs/10-database-schema.md design-tension note
+  hasFile                  Boolean   @default(false) @map("has_file")
+  fileSizeBytes            Int?      @map("file_size_bytes")
+  createdAt                DateTime  @default(now()) @map("created_at")
+  updatedAt                DateTime  @updatedAt @map("updated_at")
+  deletedAt                DateTime? @map("deleted_at")
+  lastAccessedAt           DateTime? @map("last_accessed_at")
+  syncVersion              BigInt    @default(autoincrement()) @map("sync_version")
+
+  accessLogs DocumentAccessLog[]
+
+  @@index([userId, syncVersion])
+  @@index([userId, documentType])
+  @@index([userId, expiryDate])
+  @@map("documents")
+}
+
+// User-visible access audit trail (FR-VAULT-10). Append-only by design -
+// no update/delete path is exposed via the API.
+model DocumentAccessLog {
+  id         String   @id @default(uuid())
+  documentId String   @map("document_id")
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  userId     String   @map("user_id")
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceId   String?  @map("device_id")
+  action     String // view | export | share
+  occurredAt DateTime @default(now()) @map("occurred_at")
+
+  @@index([documentId, occurredAt])
+  @@map("document_access_log")
 }
 
 model Account {

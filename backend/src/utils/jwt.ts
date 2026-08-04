@@ -35,3 +35,32 @@ export function refreshTokenExpiryDate(): Date {
   const days = env.jwtRefreshTtlDays;
   return new Date(Date.now() + days * 24 * 60 * 60 * 1000);
 }
+
+// Step-up tokens (docs/12-api-specifications.md §5, docs/14-security-
+// architecture.md §3) are signed with a *different* secret than access
+// tokens, so that a leak of one secret doesn't also grant the other
+// capability. They're only issued after the device proves live possession
+// of its registered Vault signing key - see modules/vault/stepup.routes.ts.
+export interface StepUpTokenPayload {
+  sub: string; // userId
+  deviceId: string;
+  purpose: "vault-step-up";
+}
+
+const STEP_UP_TTL = "5m";
+
+export function signStepUpToken(payload: Omit<StepUpTokenPayload, "purpose">): string {
+  return jwt.sign(
+    { ...payload, purpose: "vault-step-up" } satisfies StepUpTokenPayload,
+    env.jwtStepUpSecret,
+    { expiresIn: STEP_UP_TTL }
+  );
+}
+
+export function verifyStepUpToken(token: string): StepUpTokenPayload {
+  const payload = jwt.verify(token, env.jwtStepUpSecret) as StepUpTokenPayload;
+  if (payload.purpose !== "vault-step-up") {
+    throw new Error("Invalid token purpose");
+  }
+  return payload;
+}

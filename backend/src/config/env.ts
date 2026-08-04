@@ -12,6 +12,10 @@ export const env = {
   databaseUrl: required("DATABASE_URL"),
   jwtAccessSecret: required("JWT_ACCESS_SECRET"),
   jwtRefreshSecret: required("JWT_REFRESH_SECRET"),
+  jwtStepUpSecret: required("JWT_STEP_UP_SECRET"),
   jwtAccessTtl: process.env.JWT_ACCESS_TTL ?? "15m",
   jwtRefreshTtlDays: Number(process.env.JWT_REFRESH_TTL_DAYS ?? 30),
+  maxDocumentUploadBytes: Number(
+    process.env.MAX_DOCUMENT_UPLOAD_BYTES ?? 20 * 1024 * 1024 // 20MB
+  ),
 };
