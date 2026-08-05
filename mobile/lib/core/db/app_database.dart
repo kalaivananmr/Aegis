@@ -77,6 +77,35 @@ class SyncCursors extends Table {
   Set<Column> get primaryKey => {entity};
 }
 
+/// Module 2 (Vault) metadata. `extractedFieldsJson` holds whatever the user
+/// typed in the manual-entry form (docs/03-prd.md's documented OCR-failure
+/// fallback path) - real OCR (ML Kit) is a follow-up, not built this pass,
+/// see mobile/README.md. `localFilePath` points at the plaintext image file
+/// this device captured (see class doc comment on why local storage is
+/// plaintext); the file is only ever encrypted at the moment it's uploaded
+/// (VaultRepository), matching the field-encryption-only-on-the-wire model
+/// used for Finance.
+class LocalDocuments extends Table {
+  TextColumn get id => text()();
+  TextColumn get documentType => text()();
+  TextColumn get title => text()();
+  TextColumn get extractedFieldsJson => text().withDefault(const Constant('{}'))();
+  DateTimeColumn get expiryDate => dateTime().nullable()();
+  TextColumn get localFilePath => text().nullable()();
+  BoolColumn get hasFile => boolean().withDefault(const Constant(false))();
+  // Separate from `dirty` (metadata) because the file upload is a distinct
+  // step-up-gated endpoint (PUT /v1/documents/:id/file), not part of the
+  // regular sync push - see VaultRepository.
+  BoolColumn get fileDirty => boolean().withDefault(const Constant(false))();
+  IntColumn get fileSizeBytes => integer().nullable()();
+  DateTimeColumn get updatedAt => dateTime()();
+  BoolColumn get deleted => boolean().withDefault(const Constant(false))();
+  BoolColumn get dirty => boolean().withDefault(const Constant(true))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
 LazyDatabase _openConnection() {
   return LazyDatabase(() async {
     final dir = await getApplicationDocumentsDirectory();
@@ -85,10 +114,22 @@ LazyDatabase _openConnection() {
   });
 }
 
-@DriftDatabase(tables: [LocalAccounts, LocalCategories, LocalTransactions, SyncCursors])
+@DriftDatabase(
+  tables: [LocalAccounts, LocalCategories, LocalTransactions, SyncCursors, LocalDocuments],
+)
 class AppDatabase extends _$AppDatabase {
   AppDatabase() : super(_openConnection());
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
+
+  @override
+  MigrationStrategy get migration => MigrationStrategy(
+        onCreate: (m) => m.createAll(),
+        onUpgrade: (m, from, to) async {
+          if (from < 2) {
+            await m.createTable(localDocuments);
+          }
+        },
+      );
 }

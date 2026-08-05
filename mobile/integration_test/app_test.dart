@@ -6,15 +6,22 @@
 //
 // Run with the backend up:
 //   flutter test integration_test/app_test.dart -d chrome
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:aegis/app.dart';
 import 'package:aegis/core/config/app_config.dart';
 import 'package:aegis/core/crypto/crypto_service.dart';
+import 'package:aegis/core/providers.dart';
 import 'package:aegis/core/storage/secure_token_storage.dart';
+import 'package:aegis/features/vault/presentation/providers/vault_provider.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -188,6 +195,140 @@ void main() {
       rawWire.contains(accountName) || rawWire.contains(payee),
       isFalse,
       reason: 'Plaintext must never appear in the raw wire response - only ciphertext should ever leave the device',
+    );
+  });
+
+  testWidgets('Vault: document + encrypted file survive a real upload/download round trip', (
+    tester,
+  ) async {
+    await resetDeviceState();
+    final uniqueEmail = 'vault+${DateTime.now().millisecondsSinceEpoch}@example.com';
+    const password = 'correct-horse-battery-staple';
+    const title = 'Integration Test Passport';
+
+    // UncontrolledProviderScope (not the plain ProviderScope the app ships
+    // with) so this test can read providers directly - needed below to
+    // drive VaultRepository/StepUpService without going through
+    // image_picker's native UI, which integration_test cannot tap through
+    // (it's outside the Flutter widget tree entirely).
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(UncontrolledProviderScope(container: container, child: const AegisApp()));
+    await tester.pumpAndSettle(const Duration(seconds: 2));
+
+    await tester.tap(find.byKey(const Key('welcome-get-started-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('signup-email-field')), uniqueEmail);
+    await tester.enterText(find.byKey(const Key('signup-password-field')), password);
+    await tester.tap(find.byKey(const Key('signup-submit-button')));
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+
+    await tester.tap(find.text('Vault'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('unlock-vault-button')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('unlock-vault-button')));
+    // Real Ed25519 challenge/sign/verify round trip against the backend.
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+
+    expect(
+      find.text('No documents yet. Add one with the + button below.'),
+      findsOneWidget,
+      reason: 'Unlocking should reveal the (empty) document list, not an error',
+    );
+
+    // A synthetic "photo" standing in for whatever image_picker would have
+    // returned - what matters here is exercising the real encrypt/upload/
+    // download/decrypt path, not testing image_picker itself (third-party,
+    // already tested code).
+    final tmpDir = await getTemporaryDirectory();
+    final fakeImageFile = File(p.join(tmpDir.path, 'integration_test_doc.jpg'));
+    final fakeImageBytes = Uint8List.fromList(List.generate(4096, (i) => i % 256));
+    await fakeImageFile.writeAsBytes(fakeImageBytes);
+
+    final documentId = await container.read(vaultRepositoryProvider).addDocument(
+          documentType: 'passport',
+          title: title,
+          extractedFields: {'number': 'X1234567'},
+          expiryDate: DateTime.now().add(const Duration(days: 3000)),
+          imageFile: fakeImageFile,
+        );
+
+    await tester.pumpAndSettle(const Duration(seconds: 1));
+    expect(
+      find.text(title),
+      findsOneWidget,
+      reason: 'Newly added document should appear instantly (local-first read)',
+    );
+
+    await container.read(vaultRepositoryProvider).sync();
+    await tester.pumpAndSettle();
+
+    // --- Independent verification, bypassing VaultRepository's own
+    // upload/download methods: pull metadata straight from the backend and
+    // fetch the file via raw HTTP calls, proving the whole pipeline
+    // (encrypt -> push metadata -> upload ciphertext -> Postgres/disk ->
+    // pull -> download -> decrypt) genuinely works end to end. ---
+    final tokenStorage = SecureTokenStorage();
+    final crypto = CryptoService();
+    final accessToken = await tokenStorage.accessToken;
+    final keyBytes = await tokenStorage.encryptionKeyBytes;
+    expect(accessToken, isNotNull);
+    expect(keyBytes, isNotNull);
+    final key = crypto.keyFromBytes(keyBytes!);
+
+    final dio = Dio(BaseOptions(baseUrl: apiBaseUrl));
+    final pullResponse = await dio.get(
+      '/v1/sync/pull',
+      queryParameters: {'sinceDocuments': '0', 'limit': 500},
+      options: Options(headers: {'Authorization': 'Bearer $accessToken'}),
+    );
+    final docChanges = (pullResponse.data['changes'] as List)
+        .cast<Map<String, dynamic>>()
+        .where((c) => c['entity'] == 'documents');
+    final docChange = docChanges.firstWhere((c) => c['id'] == documentId);
+    final payload = docChange['payload'] as Map<String, dynamic>;
+
+    final decryptedFields = await crypto.decryptFromBase64(
+      key,
+      payload['extractedFieldsEncrypted'] as String,
+    );
+    expect((jsonDecode(decryptedFields) as Map)['title'], title);
+    expect(payload['hasFile'], isTrue, reason: 'Backend should record the file as uploaded');
+
+    // Fetching the file WITHOUT a step-up token must be rejected, even
+    // with an otherwise-valid access token - this is the property the
+    // whole step-up design exists for.
+    final noStepUpAttempt = await dio.get(
+      '/v1/documents/$documentId/file',
+      options: Options(
+        headers: {'Authorization': 'Bearer $accessToken'},
+        validateStatus: (_) => true,
+      ),
+    );
+    expect(
+      noStepUpAttempt.statusCode,
+      401,
+      reason: 'Fetching a Vault file without a step-up token must be rejected',
+    );
+
+    // With a real step-up token (via the app's own StepUpService, exactly
+    // as the UI would obtain one), the file should download and decrypt
+    // back to exactly the bytes that were uploaded.
+    final stepUpToken = await container.read(stepUpServiceProvider).getValidToken();
+    final fileResponse = await dio.get<List<int>>(
+      '/v1/documents/$documentId/file',
+      options: Options(
+        responseType: ResponseType.bytes,
+        headers: {'Authorization': 'Bearer $accessToken', 'X-Step-Up-Token': stepUpToken},
+      ),
+    );
+    final decryptedFileBytes = await crypto.decryptBytes(key, fileResponse.data!);
+    expect(
+      decryptedFileBytes,
+      fakeImageBytes,
+      reason: 'Downloaded + decrypted file bytes should exactly match what was uploaded',
     );
   });
 }

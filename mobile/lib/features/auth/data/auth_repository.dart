@@ -1,6 +1,7 @@
 import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import '../../../core/crypto/crypto_service.dart';
+import '../../../core/crypto/device_key_service.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/storage/secure_token_storage.dart';
 
@@ -24,11 +25,17 @@ String _devicePlatform() {
 }
 
 class AuthRepository {
-  AuthRepository(this._apiClient, this._tokenStorage, this._cryptoService);
+  AuthRepository(
+    this._apiClient,
+    this._tokenStorage,
+    this._cryptoService,
+    this._deviceKeyService,
+  );
 
   final ApiClient _apiClient;
   final SecureTokenStorage _tokenStorage;
   final CryptoService _cryptoService;
+  final DeviceKeyService _deviceKeyService;
 
   Future<AuthSession> signup({required String email, required String password}) async {
     final response = await runApiCall(
@@ -90,6 +97,13 @@ class AuthRepository {
       encryptionSalt: encryptionSalt,
     );
     await _tokenStorage.saveEncryptionKey(keyBytes);
+
+    // Best-effort - Vault step-up just self-heals via StepUpService's
+    // DEVICE_KEY_NOT_REGISTERED retry path if this fails (offline signup,
+    // etc.), so a failure here shouldn't block auth from succeeding.
+    try {
+      await _deviceKeyService.registerWithBackend(_apiClient);
+    } catch (_) {}
 
     return AuthSession(
       userId: user['id'] as String,

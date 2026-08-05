@@ -18,6 +18,7 @@ final authRepositoryProvider = Provider<AuthRepository>((ref) {
     ref.watch(apiClientProvider),
     ref.watch(tokenStorageProvider),
     ref.watch(cryptoServiceProvider),
+    ref.watch(deviceKeyServiceProvider),
   );
 });
 

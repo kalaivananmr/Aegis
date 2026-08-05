@@ -55,6 +55,25 @@ class CryptoService {
     return utf8.decode(decrypted);
   }
 
+  /// Raw-bytes variants for encrypting file blobs (Vault documents) - sent
+  /// as the request body directly (`application/octet-stream`), not
+  /// embedded in JSON, so no base64 layer here unlike the *Encrypted JSON
+  /// fields above.
+  Future<Uint8List> encryptBytes(SecretKey key, List<int> plaintext) async {
+    final secretBox = await _aesGcm.encrypt(plaintext, secretKey: key);
+    return Uint8List.fromList(secretBox.concatenation());
+  }
+
+  Future<Uint8List> decryptBytes(SecretKey key, List<int> ciphertext) async {
+    final secretBox = SecretBox.fromConcatenation(
+      ciphertext,
+      nonceLength: _aesGcm.nonceLength,
+      macLength: _aesGcm.macAlgorithm.macLength,
+    );
+    final decrypted = await _aesGcm.decrypt(secretBox, secretKey: key);
+    return Uint8List.fromList(decrypted);
+  }
+
   /// Raw key bytes, for storing the derived key in secure storage so the
   /// app doesn't need to re-derive (and doesn't need to keep the password
   /// in memory) on every subsequent cold start - mirrors how session
