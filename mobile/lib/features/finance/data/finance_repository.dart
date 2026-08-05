@@ -106,11 +106,24 @@ class FinanceRepository {
 
   // ---------------- Sync ----------------
 
+  Future<void>? _syncInFlight;
+
   /// Push local changes first, then pull remote ones - so a change made on
   /// this device isn't immediately overwritten by a stale pull, and a
   /// concurrent edit from another device still wins fairly via the
   /// backend's clientUpdatedAt-based conflict resolution either way.
-  Future<void> sync() async {
+  ///
+  /// Concurrent callers share one in-flight sync rather than racing two
+  /// independent push/pull sequences against the same local DB - same
+  /// pattern as ApiClient's token-refresh guard. A concrete race in this
+  /// exact shape was found and fixed in BillsRepository (see its doc
+  /// comment); applying the same guard here preemptively rather than
+  /// waiting to hit it.
+  Future<void> sync() {
+    return _syncInFlight ??= _doSync().whenComplete(() => _syncInFlight = null);
+  }
+
+  Future<void> _doSync() async {
     await _pushDirty();
     await _pull();
   }

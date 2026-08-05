@@ -28,8 +28,23 @@ export interface EntityAdapter<TPayload> {
    * silently reassign/overwrite another user's data. See sync.service.ts.
    */
   findRaw(id: string): Promise<RawRow | null>;
-  /** Create-or-overwrite by client-supplied id (client is offline-first and generates its own UUIDs). Caller must have already checked findRaw ownership. */
-  upsert(userId: string, id: string, payload: TPayload): Promise<OwnedRow>;
+  /**
+   * Create-or-overwrite by client-supplied id (client is offline-first and
+   * generates its own UUIDs). Caller must have already checked findRaw
+   * ownership.
+   *
+   * `clientUpdatedAt` MUST be stored as the row's `updatedAt` (not left to
+   * Prisma's `@updatedAt` auto-population, which stamps the SERVER's write
+   * time instead). If the stored timestamp reflected server write time,
+   * two client pushes close together (e.g. Bills' auto-match: create,
+   * then an update seconds later) could have the *earlier* push's actual
+   * server-side write land *after* the *later* push's client timestamp,
+   * purely from network latency - causing the last-write-wins conflict
+   * check in sync.service.ts to reject a genuinely newer write as stale.
+   * Storing the client's own claimed timestamp keeps every comparison
+   * apples-to-apples regardless of per-request latency.
+   */
+  upsert(userId: string, id: string, payload: TPayload, clientUpdatedAt: Date): Promise<OwnedRow>;
   softDelete(userId: string, id: string): Promise<OwnedRow>;
   pullSince(userId: string, since: bigint, limit: number): Promise<unknown[]>;
 }

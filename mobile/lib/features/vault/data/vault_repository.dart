@@ -138,7 +138,18 @@ class VaultRepository {
 
   // ---------------- Sync ----------------
 
-  Future<void> sync() async {
+  Future<void>? _syncInFlight;
+
+  /// Concurrent callers share one in-flight sync rather than racing
+  /// independent push/upload/pull sequences against the same local DB and
+  /// step-up token cache - same guard as FinanceRepository/BillsRepository,
+  /// see BillsRepository's doc comment for the concrete race this pattern
+  /// was found fixing.
+  Future<void> sync() {
+    return _syncInFlight ??= _doSync().whenComplete(() => _syncInFlight = null);
+  }
+
+  Future<void> _doSync() async {
     await _pushMetadata();
     await _uploadPendingFiles();
     await _pull();

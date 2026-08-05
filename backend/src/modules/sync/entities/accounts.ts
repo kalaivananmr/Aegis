@@ -44,7 +44,7 @@ export const accountsAdapter: EntityAdapter<AccountPayload> = {
     return prisma.account.findUnique({ where: { id } });
   },
 
-  async upsert(userId, id, payload) {
+  async upsert(userId, id, payload, clientUpdatedAt) {
     const data = {
       userId,
       nameEncrypted: Buffer.from(payload.nameEncrypted, "base64"),
@@ -55,6 +55,9 @@ export const accountsAdapter: EntityAdapter<AccountPayload> = {
       currency: payload.currency,
       startingBalanceEncrypted: Buffer.from(payload.startingBalanceEncrypted, "base64"),
       deletedAt: null,
+      // Store the client's own claimed timestamp, not Prisma's @updatedAt
+      // server-write-time default - see types.ts EntityAdapter.upsert doc.
+      updatedAt: clientUpdatedAt,
     };
     return prisma.account.upsert({
       where: { id },

@@ -41,7 +41,7 @@ export const budgetsAdapter: EntityAdapter<BudgetPayload> = {
     return prisma.budget.findUnique({ where: { id } });
   },
 
-  async upsert(userId, id, payload) {
+  async upsert(userId, id, payload, clientUpdatedAt) {
     const category = await prisma.category.findFirst({
       where: { id: payload.categoryId, OR: [{ userId }, { userId: null }] },
     });
@@ -56,6 +56,7 @@ export const budgetsAdapter: EntityAdapter<BudgetPayload> = {
       amountEncrypted: Buffer.from(payload.amountEncrypted, "base64"),
       alertThresholds: payload.alertThresholds,
       deletedAt: null,
+      updatedAt: clientUpdatedAt,
     };
     return prisma.budget.upsert({
       where: { id },

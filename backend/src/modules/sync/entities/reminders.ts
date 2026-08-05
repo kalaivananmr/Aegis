@@ -89,7 +89,7 @@ export const remindersAdapter: EntityAdapter<ReminderPayload> = {
     return prisma.reminder.findUnique({ where: { id } });
   },
 
-  async upsert(userId, id, payload) {
+  async upsert(userId, id, payload, clientUpdatedAt) {
     if (payload.linkedDocumentId) {
       const doc = await prisma.document.findFirst({
         where: { id: payload.linkedDocumentId, userId },
@@ -121,6 +121,7 @@ export const remindersAdapter: EntityAdapter<ReminderPayload> = {
       status: payload.status,
       lastMatchedTransactionId: payload.lastMatchedTransactionId ?? null,
       deletedAt: null,
+      updatedAt: clientUpdatedAt,
     };
     return prisma.reminder.upsert({
       where: { id },

@@ -9,9 +9,15 @@ export interface PushResult {
 }
 
 // Conflict policy: last-write-wins by clientUpdatedAt vs the server row's
-// updatedAt, per docs/12-api-specifications.md §3. A cross-tenant ownership
-// guard runs before any write - see types.ts RawRow / findRaw doc comment
-// for why this can't just be "upsert by bare id".
+// stored updatedAt, per docs/12-api-specifications.md §3. Every adapter's
+// upsert() stores clientUpdatedAt itself as the row's updatedAt (not
+// Prisma's @updatedAt server-write-time default) - see types.ts
+// EntityAdapter.upsert doc for why: comparing a server-write-time value
+// against a client-claimed value lets network latency alone flip the
+// outcome for two client pushes close together, rejecting a genuinely
+// newer write as stale. A cross-tenant ownership guard runs before any
+// write - see types.ts RawRow / findRaw doc comment for why this can't
+// just be "upsert by bare id".
 export async function pushChanges(userId: string, changes: PushChange[]): Promise<PushResult> {
   const result: PushResult = { accepted: [], conflicts: [], rejected: [] };
 
@@ -64,7 +70,7 @@ export async function pushChanges(userId: string, changes: PushChange[]): Promis
 
     try {
       const payload = adapter.parsePayload(change.payload);
-      await adapter.upsert(userId, change.id, payload);
+      await adapter.upsert(userId, change.id, payload, clientUpdatedAt);
       result.accepted.push({ entity: change.entity, id: change.id });
     } catch (err) {
       const reason =

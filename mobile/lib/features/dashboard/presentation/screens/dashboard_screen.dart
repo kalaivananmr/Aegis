@@ -1,13 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
+import '../../../bills/data/bills_repository.dart';
+import '../../../bills/presentation/providers/bills_provider.dart';
 import '../../../finance/presentation/providers/finance_provider.dart';
 import '../../../finance/presentation/widgets/currency_format.dart';
+import '../../../vault/presentation/providers/vault_provider.dart';
 
-/// Real balance/income/expense/recent-transactions now come from the local
-/// Drift store (Module 1's data layer) - Bills/Vault cards stay empty-state
-/// per docs/07-ui-screens.md until those modules land, per the established
-/// module-by-module build order.
+/// Real balance/income/expense/recent-transactions/upcoming-bills/expiring-
+/// documents now all come from local Drift data - every core module's data
+/// layer exists as of the Bills tab landing, matching FR-DASH-01's full
+/// card set (docs/07-ui-screens.md), computed without a network round trip
+/// per the local-first principle used everywhere else in the app.
 class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({super.key});
 
@@ -16,6 +20,8 @@ class DashboardScreen extends ConsumerWidget {
     final session = ref.watch(authControllerProvider).valueOrNull?.session;
     final accountsAsync = ref.watch(accountsStreamProvider);
     final transactionsAsync = ref.watch(transactionsStreamProvider);
+    final remindersAsync = ref.watch(remindersStreamProvider);
+    final documentsAsync = ref.watch(documentsStreamProvider);
 
     final accounts = accountsAsync.valueOrNull ?? [];
     final transactions = transactionsAsync.valueOrNull ?? [];
@@ -37,6 +43,16 @@ class DashboardScreen extends ConsumerWidget {
     final monthlyExpense = thisMonthTxns
         .where((t) => t.direction == 'debit')
         .fold<int>(0, (sum, t) => sum + t.amountMinor);
+
+    final reminders = remindersAsync.valueOrNull ?? [];
+    final dueBills = reminders
+        .where((r) => BillsRepository.classify(r, now) != DueClassification.paid)
+        .toList()
+      ..sort((a, b) => a.nextDueDate.compareTo(b.nextDueDate));
+
+    final documents = documentsAsync.valueOrNull ?? [];
+    final expiringDocs = documents.where((d) => d.expiryDate != null).toList()
+      ..sort((a, b) => a.expiryDate!.compareTo(b.expiryDate!));
 
     return Scaffold(
       appBar: AppBar(title: const Text('Aegis')),
@@ -101,17 +117,66 @@ class DashboardScreen extends ConsumerWidget {
               ),
             ),
           const SizedBox(height: 12),
-          const _EmptyStateCard(
-            icon: Icons.event_available_outlined,
-            title: 'No upcoming bills',
-            subtitle: 'Set up a reminder so you never miss a due date.',
-          ),
+          if (dueBills.isEmpty)
+            const _EmptyStateCard(
+              icon: Icons.event_available_outlined,
+              title: 'No upcoming bills',
+              subtitle: 'Set up a reminder so you never miss a due date.',
+            )
+          else
+            Card(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+                    child: Text('Upcoming Bills', style: TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                  ...dueBills.take(5).map(
+                        (r) => ListTile(
+                          dense: true,
+                          leading: Icon(
+                            BillsRepository.classify(r, now) == DueClassification.overdue
+                                ? Icons.error_outline
+                                : Icons.event_outlined,
+                            color: BillsRepository.classify(r, now) == DueClassification.overdue
+                                ? Colors.red
+                                : null,
+                          ),
+                          title: Text(r.title),
+                          trailing: Text(r.nextDueDate.toIso8601String().substring(0, 10)),
+                        ),
+                      ),
+                ],
+              ),
+            ),
           const SizedBox(height: 12),
-          const _EmptyStateCard(
-            icon: Icons.folder_shared_outlined,
-            title: 'No documents expiring soon',
-            subtitle: 'Store an ID, passport, or policy in your Vault to get reminders.',
-          ),
+          if (expiringDocs.isEmpty)
+            const _EmptyStateCard(
+              icon: Icons.folder_shared_outlined,
+              title: 'No documents expiring soon',
+              subtitle: 'Store an ID, passport, or policy in your Vault to get reminders.',
+            )
+          else
+            Card(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+                    child: Text('Expiring Documents', style: TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                  ...expiringDocs.take(5).map(
+                        (d) => ListTile(
+                          dense: true,
+                          leading: const Icon(Icons.description_outlined),
+                          title: Text(d.title),
+                          trailing: Text(d.expiryDate!.toIso8601String().substring(0, 10)),
+                        ),
+                      ),
+                ],
+              ),
+            ),
         ],
       ),
     );

@@ -33,13 +33,14 @@ export const categoriesAdapter: EntityAdapter<CategoryPayload> = {
     return prisma.category.findUnique({ where: { id } });
   },
 
-  async upsert(userId, id, payload) {
+  async upsert(userId, id, payload, clientUpdatedAt) {
     const data = {
       userId,
       name: payload.name,
       icon: payload.icon ?? null,
       parentCategoryId: payload.parentCategoryId ?? null,
       deletedAt: null,
+      updatedAt: clientUpdatedAt,
     };
     return prisma.category.upsert({
       where: { id },

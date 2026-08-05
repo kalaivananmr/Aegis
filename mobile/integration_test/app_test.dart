@@ -21,6 +21,8 @@ import 'package:aegis/core/config/app_config.dart';
 import 'package:aegis/core/crypto/crypto_service.dart';
 import 'package:aegis/core/providers.dart';
 import 'package:aegis/core/storage/secure_token_storage.dart';
+import 'package:aegis/features/bills/presentation/providers/bills_provider.dart';
+import 'package:aegis/features/finance/presentation/providers/finance_provider.dart';
 import 'package:aegis/features/vault/presentation/providers/vault_provider.dart';
 
 void main() {
@@ -329,6 +331,121 @@ void main() {
       decryptedFileBytes,
       fakeImageBytes,
       reason: 'Downloaded + decrypted file bytes should exactly match what was uploaded',
+    );
+  });
+
+  testWidgets('Bills: auto-match marks a reminder paid from a matching transaction', (
+    tester,
+  ) async {
+    await resetDeviceState();
+    final uniqueEmail = 'bills+${DateTime.now().millisecondsSinceEpoch}@example.com';
+    const password = 'correct-horse-battery-staple';
+    const payee = 'BSES Electricity';
+    const reminderTitle = 'BSES Electricity Bill';
+
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(UncontrolledProviderScope(container: container, child: const AegisApp()));
+    await tester.pumpAndSettle(const Duration(seconds: 2));
+
+    await tester.tap(find.byKey(const Key('welcome-get-started-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('signup-email-field')), uniqueEmail);
+    await tester.enterText(find.byKey(const Key('signup-password-field')), password);
+    await tester.tap(find.byKey(const Key('signup-submit-button')));
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+
+    await tester.tap(find.text('Bills'));
+    await tester.pumpAndSettle();
+
+    // Set up an account + a matching transaction directly via the
+    // repository - the Finance UI form is already covered by the earlier
+    // Finance test, so this test can focus on what's actually new: the
+    // on-device auto-match heuristic (BillsRepository.runAutoMatch).
+    final accountId = await container.read(financeRepositoryProvider).addAccount(
+          name: 'Test Checking',
+          type: 'bank',
+          currency: 'INR',
+          startingBalanceMinor: 500000,
+        );
+    final transactionId = await container.read(financeRepositoryProvider).addTransaction(
+          accountId: accountId,
+          direction: 'debit',
+          amountMinor: 120000, // Rs 1,200.00 - matches the reminder's estimate exactly
+          counterparty: payee,
+          occurredAt: DateTime.now(),
+        );
+
+    // Push the transaction to the backend BEFORE the reminder references
+    // it. This isn't just tidiness - it's required: the backend's
+    // reminders.ts adapter validates that lastMatchedTransactionId points
+    // at a transaction that actually exists server-side and belongs to
+    // this user (a real ownership check, same pattern as accountId
+    // validation on transactions). Skipping this step was the actual bug
+    // behind this test's first two failures - it looked like a sync race
+    // (and a real one was found and fixed with the _syncInFlight guard
+    // along the way, worth keeping regardless), but the real cause was
+    // simpler: the reminder's auto-matched push was being silently
+    // rejected server-side because the transaction it pointed to didn't
+    // exist there yet.
+    await container.read(financeRepositoryProvider).sync();
+
+    // Added directly for the same reason documents were in the Vault test -
+    // the due-date picker is a native-ish Material widget best exercised
+    // in a dedicated form test, not this logic-focused one. nextDueDate is
+    // "now" so it falls inside runAutoMatch's +/-5-day window.
+    final reminderId = await container.read(billsRepositoryProvider).addReminder(
+          type: 'electricity',
+          title: reminderTitle,
+          amountEstimateMinor: 120000,
+          freq: 'monthly',
+          nextDueDate: DateTime.now(),
+        );
+
+    await container.read(billsRepositoryProvider).sync();
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Paid'),
+      findsOneWidget,
+      reason: 'A matched reminder should appear under the Paid section, not Upcoming/Due Today',
+    );
+    expect(find.text(reminderTitle), findsOneWidget);
+    expect(
+      find.textContaining('auto-matched'),
+      findsOneWidget,
+      reason: 'The list should indicate this reminder was auto-matched, not manually marked paid',
+    );
+
+    // --- Independent verification: pull the reminder straight from the
+    // backend and confirm the match was pushed there too, with the correct
+    // transaction id - not just that the local UI updated. ---
+    final tokenStorage = SecureTokenStorage();
+    final crypto = CryptoService();
+    final accessToken = await tokenStorage.accessToken;
+    final keyBytes = await tokenStorage.encryptionKeyBytes;
+    final key = crypto.keyFromBytes(keyBytes!);
+
+    final dio = Dio(BaseOptions(baseUrl: apiBaseUrl));
+    final pullResponse = await dio.get(
+      '/v1/sync/pull',
+      queryParameters: {'sinceReminders': '0', 'limit': 500},
+      options: Options(headers: {'Authorization': 'Bearer $accessToken'}),
+    );
+    final reminderChanges = (pullResponse.data['changes'] as List)
+        .cast<Map<String, dynamic>>()
+        .where((c) => c['entity'] == 'reminders');
+    final reminderChange = reminderChanges.firstWhere((c) => c['id'] == reminderId);
+    final payload = reminderChange['payload'] as Map<String, dynamic>;
+
+    final decryptedTitle = await crypto.decryptFromBase64(key, payload['titleEncrypted'] as String);
+    expect(decryptedTitle, reminderTitle);
+    expect(payload['status'], 'paid', reason: 'Backend should reflect the auto-match result');
+    expect(
+      payload['lastMatchedTransactionId'],
+      transactionId,
+      reason: 'Backend should record exactly which transaction this reminder was matched to',
     );
   });
 }

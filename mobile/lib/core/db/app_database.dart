@@ -106,6 +106,36 @@ class LocalDocuments extends Table {
   Set<Column> get primaryKey => {id};
 }
 
+/// Module 3 (Bills) reminders. `nextDueDate` is denormalized out of
+/// `dueRuleJson` (which holds freq/intervalDays/dayOfMonth) for the same
+/// reason the backend does it (backend/prisma/schema.prisma Reminder model):
+/// classification (overdue/due_today/upcoming) and sorting need it directly
+/// queryable, and it's not sensitive data anyway - see docs/10-database-
+/// schema.md's design-tension note, mirrored here.
+///
+/// `status` only ever holds "unpaid"/"paid" - the *paid* determination
+/// comes from BillsRepository's on-device auto-match against decrypted
+/// local transactions (see its doc comment for why that can't run on the
+/// server), never from the backend.
+class LocalReminders extends Table {
+  TextColumn get id => text()();
+  TextColumn get type => text()();
+  TextColumn get title => text()();
+  IntColumn get amountEstimateMinor => integer().nullable()();
+  TextColumn get dueRuleJson => text()();
+  DateTimeColumn get nextDueDate => dateTime()();
+  TextColumn get leadTimeDaysJson => text().withDefault(const Constant('[7,1]'))();
+  TextColumn get linkedDocumentId => text().nullable()();
+  TextColumn get status => text().withDefault(const Constant('unpaid'))(); // unpaid | paid
+  TextColumn get lastMatchedTransactionId => text().nullable()();
+  DateTimeColumn get updatedAt => dateTime()();
+  BoolColumn get deleted => boolean().withDefault(const Constant(false))();
+  BoolColumn get dirty => boolean().withDefault(const Constant(true))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
 LazyDatabase _openConnection() {
   return LazyDatabase(() async {
     final dir = await getApplicationDocumentsDirectory();
@@ -115,13 +145,32 @@ LazyDatabase _openConnection() {
 }
 
 @DriftDatabase(
-  tables: [LocalAccounts, LocalCategories, LocalTransactions, SyncCursors, LocalDocuments],
+  tables: [
+    LocalAccounts,
+    LocalCategories,
+    LocalTransactions,
+    SyncCursors,
+    LocalDocuments,
+    LocalReminders,
+  ],
 )
 class AppDatabase extends _$AppDatabase {
   AppDatabase() : super(_openConnection());
 
+  // Drift's default DateTime storage is a Unix-seconds INTEGER, which
+  // truncates sub-second precision. That's exactly what broke Bills'
+  // auto-match: a reminder pushed twice within the same wall-clock second
+  // (initial create, then the auto-match update moments later) could read
+  // back a `updatedAt` with its milliseconds zeroed out, making the
+  // client's genuinely-later write compare as *older* than the server's
+  // own full-precision `now()` - the backend's last-write-wins conflict
+  // check then rejected the real update as stale. Storing as ISO8601 TEXT
+  // keeps full precision (and is unambiguously UTC), fixing this.
   @override
-  int get schemaVersion => 2;
+  DriftDatabaseOptions get options => const DriftDatabaseOptions(storeDateTimeAsText: true);
+
+  @override
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -129,6 +178,20 @@ class AppDatabase extends _$AppDatabase {
         onUpgrade: (m, from, to) async {
           if (from < 2) {
             await m.createTable(localDocuments);
+          }
+          if (from < 3) {
+            await m.createTable(localReminders);
+          }
+          if (from < 4) {
+            // storeDateTimeAsText changes the underlying SQL column type
+            // for every DateTime column (INTEGER -> TEXT) - a structural
+            // change, not just a runtime setting. No production data
+            // exists yet to preserve, so a full recreate is the simplest
+            // correct migration pre-launch.
+            for (final table in allTables) {
+              await m.deleteTable(table.actualTableName);
+            }
+            await m.createAll();
           }
         },
       );

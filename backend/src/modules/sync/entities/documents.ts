@@ -70,7 +70,7 @@ export const documentsAdapter: EntityAdapter<DocumentPayload> = {
     return prisma.document.findUnique({ where: { id } });
   },
 
-  async upsert(userId, id, payload) {
+  async upsert(userId, id, payload, clientUpdatedAt) {
     const data = {
       userId,
       documentType: payload.documentType,
@@ -79,6 +79,7 @@ export const documentsAdapter: EntityAdapter<DocumentPayload> = {
       searchTokens: payload.searchTokens,
       expiryDate: payload.expiryDate ? new Date(payload.expiryDate) : null,
       deletedAt: null,
+      updatedAt: clientUpdatedAt,
     };
     return prisma.document.upsert({
       where: { id },

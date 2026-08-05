@@ -56,7 +56,7 @@ export const transactionsAdapter: EntityAdapter<TransactionPayload> = {
     return prisma.transaction.findUnique({ where: { id } });
   },
 
-  async upsert(userId, id, payload) {
+  async upsert(userId, id, payload, clientUpdatedAt) {
     // The referenced account (and category, if set) must belong to the same
     // user - otherwise a transaction could be pinned to another user's
     // account, leaking a cross-tenant relationship even though the
@@ -90,6 +90,7 @@ export const transactionsAdapter: EntityAdapter<TransactionPayload> = {
       occurredAt: new Date(payload.occurredAt),
       isRecurringCandidate: payload.isRecurringCandidate ?? false,
       deletedAt: null,
+      updatedAt: clientUpdatedAt,
     };
     return prisma.transaction.upsert({
       where: { id },
