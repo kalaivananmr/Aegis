@@ -9,7 +9,9 @@ See [`../docs/10-database-schema.md`](../docs/10-database-schema.md) for the dat
 
 ## What this is (and isn't)
 
-This is a **sync backend**, not a plain CRUD API — the Flutter app (not yet built) is offline-first with local SQLite as its source of truth (per [`../docs/13-system-architecture.md`](../docs/13-system-architecture.md)); this service exists to durably back up and multi-device-sync that data. Sensitive fields (`amountEncrypted`, `nameEncrypted`, `extractedFieldsEncrypted`, the document file blob itself, etc.) arrive and leave as opaque ciphertext — **this service never decrypts anything**. Client-side encryption is the mobile app's responsibility and is out of scope here.
+This is a **sync backend**, not a plain CRUD API — the Flutter app (see `../mobile`) is offline-first with local SQLite as its source of truth (per [`../docs/13-system-architecture.md`](../docs/13-system-architecture.md)); this service exists to durably back up and multi-device-sync that data. Sensitive fields (`amountEncrypted`, `nameEncrypted`, `extractedFieldsEncrypted`, the document file blob itself, etc.) arrive and leave as opaque ciphertext — **this service never decrypts anything**. Client-side encryption is the mobile app's responsibility.
+
+`User.encryptionSalt` (added alongside the mobile app's crypto layer) is the one encryption-adjacent thing this service *does* own: a random salt generated once at signup and returned on every signup/login response. It has to be server-stored, not device-generated, so every device the user logs into derives the same AES key from the same password — otherwise a second device could never decrypt data the first device encrypted. It's non-secret salt material, not a key; storing it here doesn't weaken the zero-knowledge model (see `../mobile/README.md`'s crypto section and `prisma/schema.prisma`'s comment on the field).
 
 ## Module 1 — implementation notes / deliberate deviations from the top-level API spec
 

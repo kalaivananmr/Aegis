@@ -19,6 +19,14 @@ model User {
   id               String   @id @default(uuid())
   email            String   @unique
   passwordHash     String   @map("password_hash")
+  // Random per-user salt for client-side PBKDF2 key derivation (mobile/lib/core/crypto).
+  // Must be server-stored (not device-generated) so every device derives the SAME AES
+  // key from the same password - otherwise device B could never decrypt data device A
+  // encrypted and synced. This is opaque, non-secret salt material, not a decryption
+  // key itself - storing it server-side does not weaken the zero-knowledge property
+  // (docs/14-security-architecture.md §2.2): the server still never receives the
+  // password or the derived key.
+  encryptionSalt   String   @map("encryption_salt")
   subscriptionTier String   @default("free") @map("subscription_tier")
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @updatedAt @map("updated_at")

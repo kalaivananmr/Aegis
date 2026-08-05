@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { prisma } from "../../db/prisma";
 import {
@@ -49,13 +50,22 @@ export async function authRoutes(app: FastifyInstance) {
     }
 
     const passwordHash = await hashPassword(body.password);
+    // Generated once, at signup, and never regenerated - every device the
+    // user ever logs in from must derive the same encryption key from the
+    // same salt + their password. See prisma/schema.prisma User.encryptionSalt.
+    const encryptionSalt = crypto.randomBytes(16).toString("base64");
     const user = await prisma.user.create({
-      data: { email: body.email, passwordHash },
+      data: { email: body.email, passwordHash, encryptionSalt },
     });
 
     const session = await issueSession(user.id, body.platform);
     reply.code(201).send({
-      user: { id: user.id, email: user.email, subscriptionTier: user.subscriptionTier },
+      user: {
+        id: user.id,
+        email: user.email,
+        subscriptionTier: user.subscriptionTier,
+        encryptionSalt: user.encryptionSalt,
+      },
       ...session,
     });
   });
@@ -70,7 +80,12 @@ export async function authRoutes(app: FastifyInstance) {
 
     const session = await issueSession(user.id, body.platform);
     reply.send({
-      user: { id: user.id, email: user.email, subscriptionTier: user.subscriptionTier },
+      user: {
+        id: user.id,
+        email: user.email,
+        subscriptionTier: user.subscriptionTier,
+        encryptionSalt: user.encryptionSalt,
+      },
       ...session,
     });
   });

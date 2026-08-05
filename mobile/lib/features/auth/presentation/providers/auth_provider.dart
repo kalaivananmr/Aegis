@@ -14,7 +14,11 @@ class AuthState {
 }
 
 final authRepositoryProvider = Provider<AuthRepository>((ref) {
-  return AuthRepository(ref.watch(apiClientProvider), ref.watch(tokenStorageProvider));
+  return AuthRepository(
+    ref.watch(apiClientProvider),
+    ref.watch(tokenStorageProvider),
+    ref.watch(cryptoServiceProvider),
+  );
 });
 
 final authControllerProvider = AsyncNotifierProvider<AuthController, AuthState>(
